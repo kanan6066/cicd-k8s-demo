@@ -6,7 +6,7 @@ WORKDIR /app
 # Copy only package files first - this layer only rebuilds when dependencies change
 ARG CACHEBUST=1
 COPY app/package*.json ./
-RUN npm ci --omit=dev
+RUN npm ci --omit=dev --ignore-scripts
 
 # Now copy the rest of the source code
 COPY app/ ./
