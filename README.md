@@ -82,3 +82,52 @@ docker pull ghcr.io/kanan6066/cicd-k8s-demo:latest
 
 View live analysis on [SonarQube Cloud](https://sonarcloud.io/project/overview?id=kanan6066_cicd-k8s-demo).
 
+
+## CI/CD Architecture
+
+```mermaid
+flowchart TD
+    A[GitHub Pull Request] --> B[Automated Tests]
+    B --> C[Dependency Audit]
+    C --> D[Docker Build]
+    D --> E[Trivy Security Gate]
+    E --> F{Main Branch?}
+    F -->|Yes| G[Publish to GHCR]
+    F -->|No| H[Validation Complete]
+    G --> I[Self-hosted Runner]
+    I --> J[Kubernetes Deployment]
+    J --> K[Rollout Verification]
+    K -->|Success| L[Deployment Complete]
+    K -->|Failure| M[Rollback Attempt]
+Engineering Improvements
+- Implemented three automated application tests.
+- Resolved reported npm dependency vulnerabilities.
+- Migrated the container base image to Node.js 24 Alpine.
+- Implemented multi-stage Docker builds and non-root execution.
+- Enforced Trivy security gates for fixable HIGH and CRITICAL vulnerabilities.
+- Pinned GitHub Actions dependencies to full commit SHAs.
+- Introduced Docker build caching.
+- Separated validation, publishing and deployment jobs.
+- Restricted publishing and deployment to the main branch.
+- Implemented immutable commit-SHA image tagging.
+- Configured a Windows self-hosted deployment runner.
+- Isolated Kubernetes resources in the cicd-demo namespace.
+- Implemented rollout verification and conditional rollback logic.
+- Configured horizontal pod autoscaling from 3 to 10 replicas.
+Verified Results
+Validation	Result
+Automated application tests	3/3 passed
+npm dependency audit	0 reported vulnerabilities
+Pull request CI validation	47 seconds
+Container build	Successful
+Trivy security gate	Passed
+GHCR image publishing	Successful
+Kubernetes deployment	3 replicas rolled out
+Root API endpoint	Running
+Health API endpoint	Healthy
+Actual autoscaling and rollback behavior require separate
+failure and load testing.
+Technology Stack
+Node.js, Docker, Kubernetes, GitHub Actions, GHCR,
+Trivy, SonarCloud, PowerShell, Git and Linux tooling.
+
