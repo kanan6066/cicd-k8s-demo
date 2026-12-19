@@ -17,6 +17,7 @@ RUN apk update && apk upgrade --no-cache
 WORKDIR /app
 
 # Create a non-root user for security best practice
+RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
 RUN addgroup -S appgroup && adduser -S appuser -G appgroup
 
 COPY --from=builder /app ./
