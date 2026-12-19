@@ -1,5 +1,5 @@
 # Stage 1: Build
-FROM node:20.19-alpine AS builder
+FROM node:24-alpine AS builder
 RUN apk update && apk upgrade --no-cache
 WORKDIR /app
 
@@ -12,7 +12,7 @@ RUN npm ci --omit=dev
 COPY app/ ./
 
 # Stage 2: Production image (smaller, no build tools)
-FROM node:20.19-alpine
+FROM node:24-alpine
 RUN apk update && apk upgrade --no-cache
 WORKDIR /app
 

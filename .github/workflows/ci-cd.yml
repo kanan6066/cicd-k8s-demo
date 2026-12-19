@@ -5,78 +5,160 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
-
-env:
-  REGISTRY: ghcr.io
-  IMAGE_NAME: ${{ github.repository }}
+  workflow_dispatch:
 
 permissions:
   contents: read
-  packages: write
+
+env:
+  IMAGE: ghcr.io/kanan6066/cicd-k8s-demo
+  NAMESPACE: cicd-demo
 
 jobs:
   build-test-scan:
     runs-on: ubuntu-latest
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
+    timeout-minutes: 15
 
-      - name: Set up Docker Buildx
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+
+      - name: Install dependencies
+        working-directory: app
+        run: npm ci
+
+      - name: Run application tests
+        working-directory: app
+        run: npm test
+
+      - name: Audit dependencies
+        working-directory: app
+        run: npm audit --audit-level=high
+
+      - name: Setup Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      - name: Run app tests
-        run: |
-          cd app
-          npm ci
-          npm test
-
-      - name: Build image (cached, not pushed yet)
-        uses: docker/build-push-action@v5
+      - name: Build container image
+        uses: docker/build-push-action@v7
         with:
           context: .
-          build-args: |
-            CACHEBUST=${{ github.sha }}
-          push: false
-          no-cache: true
-          tags: myapp:test
           load: true
+          push: false
+          pull: true
+          tags: myapp:test
+          cache-from: type=gha
+          cache-to: ${{ github.event_name != 'pull_request' && 'type=gha,mode=max' || '' }}
 
-      - name: Run Trivy vulnerability scan
-        uses: aquasecurity/trivy-action@master
+      - name: Trivy security gate
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: myapp:test
-          severity: CRITICAL,HIGH
+          severity: HIGH,CRITICAL
           ignore-unfixed: true
-          exit-code: 0
+          exit-code: '1'
           format: table
 
-      - name: Log in to GHCR
-        uses: docker/login-action@v3
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Save scanned image
+        if: github.ref == 'refs/heads/main'
+        run: docker save myapp:test -o image.tar
 
-      - name: Build and push image
-        uses: docker/build-push-action@v5
+      - name: Upload scanned image
+        if: github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
         with:
-          context: .
-          build-args: |
-            CACHEBUST=${{ github.sha }}
-          push: true
-          no-cache: true
-          tags: |
-            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest
-            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ github.sha }}
+          name: scanned-image
+          path: image.tar
+          retention-days: 1
+
+  publish:
+    needs: build-test-scan
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Download scanned image
+        uses: actions/download-artifact@v4
+        with:
+          name: scanned-image
+
+      - name: Load container image
+        run: docker load -i image.tar
+
+      - name: Authenticate with GHCR
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" |
+            docker login ghcr.io \
+            -u "${{ github.actor }}" --password-stdin
+
+      - name: Publish image
+        run: |
+          docker tag myapp:test "$IMAGE:${{ github.sha }}"
+          docker tag myapp:test "$IMAGE:latest"
+          docker push "$IMAGE:${{ github.sha }}"
+          docker push "$IMAGE:latest"
 
   deploy:
-    needs: build-test-scan
+    needs: publish
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: self-hosted
+    timeout-minutes: 10
+
+    concurrency:
+      group: kubernetes-deployment
+      cancel-in-progress: false
+
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - name: Deploy to Kubernetes
+        shell: bash
         run: |
-          kubectl set image deployment/myapp myapp=ghcr.io/kanan6066/cicd-k8s-demo:${{ github.sha }} --record
-          kubectl rollout status deployment/myapp --timeout=120s
+          set -euo pipefail
+
+          kubectl create namespace "$NAMESPACE" \
+            --dry-run=client -o yaml | kubectl apply -f -
+
+          PREVIOUS_IMAGE=$(kubectl -n "$NAMESPACE" \
+            get deployment myapp \
+            -o jsonpath='{.spec.template.spec.containers[0].image}' \
+            2>/dev/null || true)
+
+          kubectl -n "$NAMESPACE" apply -f k8s/service.yaml
+          kubectl -n "$NAMESPACE" apply -f k8s/hpa.yaml
+
+          kubectl set image --local \
+            -f k8s/deployment.yaml \
+            myapp="$IMAGE:${{ github.sha }}" \
+            -o yaml | kubectl -n "$NAMESPACE" apply -f -
+
+          if ! kubectl -n "$NAMESPACE" rollout status \
+            deployment/myapp --timeout=180s; then
+
+            echo "Deployment failed."
+
+            if [ -n "$PREVIOUS_IMAGE" ]; then
+              kubectl -n "$NAMESPACE" set image \
+                deployment/myapp myapp="$PREVIOUS_IMAGE"
+
+              kubectl -n "$NAMESPACE" rollout status \
+                deployment/myapp --timeout=180s
+            fi
+
+            exit 1
+          fi
+
+          kubectl -n "$NAMESPACE" get deployments,pods,svc,hpa
