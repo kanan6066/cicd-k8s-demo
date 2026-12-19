@@ -125,40 +125,54 @@ jobs:
           persist-credentials: false
 
       - name: Deploy to Kubernetes
-        shell: bash
+        shell: powershell
         run: |
-          set -euo pipefail
+          $ErrorActionPreference = "Stop"
 
-          kubectl create namespace "$NAMESPACE" \
-            --dry-run=client -o yaml | kubectl apply -f -
+          function Invoke-Kube {
+            & kubectl @args
+            if ($LASTEXITCODE -ne 0) {
+              throw "kubectl command failed: $args"
+            }
+          }
 
-          PREVIOUS_IMAGE=$(kubectl -n "$NAMESPACE" \
-            get deployment myapp \
-            -o jsonpath='{.spec.template.spec.containers[0].image}' \
-            2>/dev/null || true)
+          $context = Invoke-Kube config current-context
 
-          kubectl -n "$NAMESPACE" apply -f k8s/service.yaml
-          kubectl -n "$NAMESPACE" apply -f k8s/hpa.yaml
+          if ($context -ne "docker-desktop") {
+            throw "Unexpected Kubernetes context: $context"
+          }
 
-          kubectl set image --local \
-            -f k8s/deployment.yaml \
-            myapp="$IMAGE:${{ github.sha }}" \
-            -o yaml | kubectl -n "$NAMESPACE" apply -f -
+          $namespace = Invoke-Kube create namespace $env:NAMESPACE --dry-run=client -o yaml
+          $namespace | kubectl apply -f -
 
-          if ! kubectl -n "$NAMESPACE" rollout status \
-            deployment/myapp --timeout=180s; then
+          if ($LASTEXITCODE -ne 0) {
+            throw "Namespace creation failed"
+          }
 
-            echo "Deployment failed."
+          $previousImage = Invoke-Kube -n $env:NAMESPACE get deployment myapp --ignore-not-found -o "jsonpath={.spec.template.spec.containers[0].image}"
 
-            if [ -n "$PREVIOUS_IMAGE" ]; then
-              kubectl -n "$NAMESPACE" set image \
-                deployment/myapp myapp="$PREVIOUS_IMAGE"
+          Invoke-Kube -n $env:NAMESPACE apply -f k8s/service.yaml
+          Invoke-Kube -n $env:NAMESPACE apply -f k8s/hpa.yaml
 
-              kubectl -n "$NAMESPACE" rollout status \
-                deployment/myapp --timeout=180s
-            fi
+          $image = "$($env:IMAGE):$($env:GITHUB_SHA)"
 
-            exit 1
-          fi
+          $manifest = Invoke-Kube set image --local -f k8s/deployment.yaml "myapp=$image" -o yaml
 
-          kubectl -n "$NAMESPACE" get deployments,pods,svc,hpa
+          $manifest | kubectl -n $env:NAMESPACE apply -f -
+
+          if ($LASTEXITCODE -ne 0) {
+            throw "Deployment manifest failed"
+          }
+
+          kubectl -n $env:NAMESPACE rollout status deployment/myapp --timeout=180s
+
+          if ($LASTEXITCODE -ne 0) {
+            if ($previousImage) {
+              Invoke-Kube -n $env:NAMESPACE set image deployment/myapp "myapp=$previousImage"
+              Invoke-Kube -n $env:NAMESPACE rollout status deployment/myapp --timeout=180s
+            }
+
+            throw "Deployment failed"
+          }
+
+          Invoke-Kube -n $env:NAMESPACE get deployments,pods,svc,hpa
