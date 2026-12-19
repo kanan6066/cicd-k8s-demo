@@ -125,9 +125,35 @@ GHCR image publishing	Successful
 Kubernetes deployment	3 replicas rolled out
 Root API endpoint	Running
 Health API endpoint	Healthy
-Actual autoscaling and rollback behavior require separate
-failure and load testing.
 Technology Stack
 Node.js, Docker, Kubernetes, GitHub Actions, GHCR,
 Trivy, SonarCloud, PowerShell, Git and Linux tooling.
+
+
+## Resilience and Recovery Testing
+
+### Horizontal Pod Autoscaling
+
+- Initial replica count: 3
+- Peak CPU utilization: 243% of requested CPU
+- Maximum replica count reached: 10
+- Automatic scale-down: 10 to 3 replicas
+- Complete autoscaling lifecycle verified using concurrent HTTP requests.
+
+### Rollback Validation
+
+- Simulated deployment failure using an invalid container image tag.
+- Detected failed rollout within the configured 60-second test timeout.
+- Restored the previously working commit-SHA-tagged image.
+- Successfully recovered all three application replicas.
+
+Rollback recovery was verified through a controlled local test.
+The automatic CI/CD rollback trigger was not independently tested.
+
+### Local Environment Notes
+
+- Kubernetes runs on Docker Desktop.
+- Metrics Server required a local kubelet TLS verification workaround.
+- Production environments should use trusted kubelet certificates.
+- Application access was verified through Kubernetes port forwarding.
 
