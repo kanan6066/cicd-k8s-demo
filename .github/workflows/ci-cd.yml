@@ -175,4 +175,4 @@ jobs:
             throw "Deployment failed"
           }
 
-          Invoke-Kube -n $env:NAMESPACE get deployments,pods,svc,hpa
+          Invoke-Kube -n $env:NAMESPACE get "deployments,pods,svc,hpa"
